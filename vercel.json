@@ -1,0 +1,10 @@
+{
+  "builds": [
+    {
+      "src": "todoapp/app.py",
+      "use": "@vercel/python",
+      "config": { "includeFiles": ["todoapp/templates/**"] }
+    }
+  ],
+  "routes": [{ "src": "/(.*)", "dest": "todoapp/app.py" }]
+}
