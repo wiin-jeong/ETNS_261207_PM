@@ -167,7 +167,11 @@ def send_todo_email():
     try:
         if SMTP_PORT == 465:
             with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=15) as s:
-                s.login(GMAIL_USER, GMAIL_APP_PASSWORD)
+                # 로그인 방식을 하나(PLAIN)로 고정: 비밀번호가 틀리면 Gmail이 두 번째 시도에서
+                # 연결을 끊어 원인이 가려지므로, 첫 거절 메시지를 그대로 받기 위함
+                s.ehlo()
+                s.user, s.password = GMAIL_USER, GMAIL_APP_PASSWORD
+                s.auth("PLAIN", s.auth_plain)
                 s.send_message(msg)
         else:  # 로컬 테스트용 가짜 메일 서버 등
             with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as s:
