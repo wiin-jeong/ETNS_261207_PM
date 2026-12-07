@@ -42,12 +42,17 @@
     .del:hover { color: #d9445a; background: #fdeef0; }
     .empty { text-align: center; color: #a8a3bb; padding: 24px 0; }
     .footer { margin-top: 14px; font-size: 13px; color: #7a7491; }
+    .mail { margin-top: 18px; padding-top: 16px; border-top: 1px solid #eeebf6;
+            display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .mail-btn { padding: 10px 16px; }
+    .mail-btn:disabled { background: #b9addf; cursor: default; }
+    .mail-msg { font-size: 13px; color: #7a7491; }
   </style>
 </head>
 <body>
   <main class="card">
     <h1>할 일 목록</h1>
-    <p class="sub">이 브라우저에 자동 저장됩니다.</p>
+    <p class="sub">온라인 데이터베이스에 저장되어 어느 기기에서나 같은 목록이 보입니다.</p>
 
     <form id="add-form">
       <input id="new-todo" type="text" placeholder="할 일을 입력하세요" autocomplete="off" maxlength="200">
@@ -56,30 +61,42 @@
 
     <ul id="list"></ul>
     <p class="footer" id="count"></p>
+
+    <div class="mail" id="mail-box" hidden>
+      <button class="add mail-btn" id="mail-btn" type="button">목록 메일로 보내기</button>
+      <span class="mail-msg" id="mail-msg"></span>
+    </div>
   </main>
 
   <script>
-    const STORAGE_KEY = "todoapp.items";
     const form = document.getElementById("add-form");
     const input = document.getElementById("new-todo");
     const list = document.getElementById("list");
     const count = document.getElementById("count");
 
-    // localStorage에서 불러오기 (데이터가 깨져 있으면 빈 목록으로 시작)
-    function load() {
+    // 서버(데이터베이스)와 주고받는 함수
+    async function api(method, url, body) {
+      const res = await fetch(url, {
+        method,
+        headers: body ? { "Content-Type": "application/json" } : {},
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (!res.ok) throw new Error("서버 오류 (" + res.status + ")");
+      return res.json();
+    }
+
+    function showError(err) {
+      count.textContent = "저장에 실패했습니다. 잠시 후 다시 시도해 주세요. " + err.message;
+    }
+
+    async function reload() {
       try {
-        const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
-        return Array.isArray(data) ? data : [];
-      } catch {
-        return [];
-      }
+        todos = await api("GET", "/api/todos");
+        render();
+      } catch (err) { showError(err); }
     }
 
-    function save() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
-    }
-
-    let todos = load();
+    let todos = [];
 
     function render() {
       list.innerHTML = "";
@@ -94,9 +111,12 @@
         check.type = "checkbox";
         check.checked = todo.done;
         check.setAttribute("aria-label", "완료 표시");
-        check.addEventListener("change", () => {
-          todo.done = check.checked;
-          save(); render();
+        check.addEventListener("change", async () => {
+          try {
+            await api("PATCH", "/api/todos/" + todo.id, { done: check.checked });
+            todo.done = check.checked;
+            render();
+          } catch (err) { check.checked = !check.checked; showError(err); }
         });
 
         const text = document.createElement("span");
@@ -106,9 +126,12 @@
         const del = document.createElement("button");
         del.className = "del";
         del.textContent = "삭제";
-        del.addEventListener("click", () => {
-          todos = todos.filter(t => t.id !== todo.id);
-          save(); render();
+        del.addEventListener("click", async () => {
+          try {
+            await api("DELETE", "/api/todos/" + todo.id);
+            todos = todos.filter(t => t.id !== todo.id);
+            render();
+          } catch (err) { showError(err); }
         });
 
         li.append(check, text, del);
@@ -118,17 +141,48 @@
       count.textContent = todos.length ? `전체 ${todos.length}개 · 남은 일 ${left}개` : "";
     }
 
-    form.addEventListener("submit", (e) => {
+    form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const text = input.value.trim();
       if (!text) return;
-      todos.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text, done: false });
-      save(); render();
-      input.value = "";
-      input.focus();
+      try {
+        todos.push(await api("POST", "/api/todos", { text }));
+        render();
+        input.value = "";
+        input.focus();
+      } catch (err) { showError(err); }
+    });
+
+    // 메일 보내기: 받는 사람은 서버 설정(MAIL_TO)으로 고정
+    const mailBox = document.getElementById("mail-box");
+    const mailBtn = document.getElementById("mail-btn");
+    const mailMsg = document.getElementById("mail-msg");
+    let mailTo = "";
+
+    api("GET", "/api/email").then(info => {
+      if (!info.enabled) return;
+      mailTo = info.to;
+      mailMsg.textContent = "받는 사람: " + mailTo;
+      mailBox.hidden = false;
+    }).catch(() => {});
+
+    mailBtn.addEventListener("click", async () => {
+      if (!confirm(mailTo + " 주소로 현재 할 일 목록을 보낼까요?")) return;
+      mailBtn.disabled = true;
+      mailMsg.textContent = "보내는 중…";
+      try {
+        const res = await fetch("/api/email", { method: "POST" });
+        const data = await res.json();
+        mailMsg.textContent = res.ok ? "✔ " + data.to + " 으로 보냈습니다." : "✖ " + data.error;
+      } catch (err) {
+        mailMsg.textContent = "✖ 메일 발송 실패: " + err.message;
+      } finally {
+        mailBtn.disabled = false;
+      }
     });
 
     render();
+    reload();
   </script>
 </body>
 </html>
